@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sentinel-fraud"
-version = "2.0.0a1"
-description = "Sentinel 2.0: leak-free, cost-aware fraud detection (phase 1: tabular core)."
+version = "2.0.0a2"
+description = "Sentinel 2.0: leak-free, cost-aware fraud and money-laundering detection (tabular, graph, streaming)."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "JalilSynth" }]
@@ -20,12 +20,16 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.30",
     "pydantic>=2.7",
+    "networkx>=3.2",
 ]
 
 [project.optional-dependencies]
 explain = ["shap>=0.46", "matplotlib>=3.8"]
 tracking = ["mlflow>=2.16"]
-dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6,<0.18"]
+gnn = ["torch>=2.3", "torch_geometric>=2.5"]
+neo4j = ["neo4j>=5.20"]
+stream = ["confluent-kafka>=2.4", "redis>=5.0"]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6,<0.18", "fakeredis>=2.23", "redis>=5.0"]
 
 [project.scripts]
 sentinel = "sentinel.cli:app"

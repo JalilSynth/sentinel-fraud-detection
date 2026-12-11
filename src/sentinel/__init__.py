@@ -1,3 +1,3 @@
-"""Sentinel 2.0: leak-free, cost-aware fraud detection."""
+"""Sentinel 2.0: leak-free, cost-aware fraud and money-laundering detection."""
 
-__version__ = "2.0.0a1"
+__version__ = "2.0.0a2"

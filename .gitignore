@@ -1,5 +1,20 @@
-venv/
+# Python
 __pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Notebooks
 .ipynb_checkpoints/
+
+# Data and artifacts (never commit raw data or trained models)
+data/
+artifacts/
+mlruns/
+mlflow.db
+
+# OS
 .DS_Store
-data/creditcard.csv

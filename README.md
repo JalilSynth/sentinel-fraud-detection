@@ -97,8 +97,10 @@ sentinel train-baf --data-dir data/raw/baf --variant Base
 ```
 
 No local GPU is needed. `notebooks/01_kaggle_train_ieee_cis.py` trains the champion in a free
-Kaggle notebook, and `notebooks/02_kaggle_tabpfn_challenger.py` pits the TabPFN tabular
-foundation model against it on Kaggle's free GPU.
+Kaggle notebook, `notebooks/02_kaggle_tabpfn_challenger.py` pits the TabPFN tabular
+foundation model against it on Kaggle's free GPU, and `notebooks/05_kaggle_baf_fairness_drift.py`
+runs the BAF fairness and drift study (with and without the age attribute). The notebooks find
+the attached data under `/kaggle/input` themselves, since Kaggle's mount path changes.
 
 ## Results
 
@@ -206,7 +208,7 @@ src/sentinel/
   train.py       training pipeline and model card
   baf.py         fairness and drift study
   cli.py         `sentinel` command
-notebooks/       Kaggle notebooks (champion, TabPFN challenger, AML baselines, GNN)
+notebooks/       Kaggle notebooks (champion, TabPFN, AML baselines, GNN, BAF fairness)
 docker-compose.yml  Neo4j, Redpanda, Redis for the real-time stack
 tests/           pytest suite, runs on synthetic data
 ```

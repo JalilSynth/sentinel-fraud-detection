@@ -14,7 +14,11 @@ from pathlib import Path
 from sentinel.data.ieee_cis import load_ieee_cis
 from sentinel.train import TrainConfig, train
 
-df = load_ieee_cis("/kaggle/input/ieee-fraud-detection")
+# Kaggle's mount path for attached data changes over time, so find the folder instead of
+# hard-coding /kaggle/input/ieee-fraud-detection.
+DATA = next(Path("/kaggle/input").rglob("train_transaction.csv")).parent
+print("IEEE-CIS data in", DATA)
+df = load_ieee_cis(DATA)
 print(df.shape, f"fraud rate {df['isFraud'].mean():.2%}")
 
 # %%

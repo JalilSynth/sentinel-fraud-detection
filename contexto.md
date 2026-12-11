@@ -55,7 +55,9 @@ agentes LLM que investigan casos. Todo lo visible para el público va en inglés
   `sentinel stream-demo` (comandos completos en el README).
 - Stack en tiempo real: `docker compose up -d` (Neo4j, Redpanda, Redis) y luego
   `sentinel stream-produce`, `sentinel stream-score`, `sentinel neo4j-load`.
-- Datos reales: notebooks de Kaggle en `notebooks/` (no hace falta GPU local).
+- Datos reales: notebooks de Kaggle en `notebooks/` (no hace falta GPU local). Kaggle cambió la
+  ruta donde monta los datos, así que los notebooks buscan los archivos con `rglob` bajo
+  `/kaggle/input` en vez de usar una ruta fija. BAF tiene su propio notebook (05).
 - Los datos y artefactos nunca se suben al repo (`data/`, `artifacts/` en `.gitignore`).
 
 ## Pendientes

@@ -31,6 +31,59 @@ agentes LLM que investigan casos. Todo lo visible para el público va en inglés
 - La app ponía en cero 25 de las 28 variables, así que las predicciones no reflejaban el modelo.
 - Split aleatorio (sobreestima el rendimiento en fraude), SMOTE, umbral fijo de 0.5, sin tests.
 
+## Fase 3: qué se hizo y decisiones (en PR, dic 2026)
+Estado: rama `claude/project-thread-7bv1b6`, PR abierto. (La tabla de fases de arriba se
+actualiza al mergear, para no chocar con el PR #7.)
+- Paquete `src/sentinel/agents/`: grafo LangGraph (`graph.py`) con `gate` (código, no LLM) ->
+  `triage` -> `collect` -> bucle `investigator` <-> `run_tool` (tope de pasos) -> `summarize`
+  -> `write_report` -> `human_review` (`interrupt()`) -> `finalize`. Solo los casos en la zona
+  gris del modelo llegan al LLM; por defecto la zona es [umbral/2, max(0.5, 2*umbral)).
+- Herramientas (`tools.py`): perfil de cuenta, minero de motivos (`explain_account`), vecinos,
+  camino de dinero, casos similares (kNN numpy sobre features de grafo; sustituto de pgvector)
+  y score con reason codes. Opción `--neo4j` para usar `GraphQueries`.
+- Anti-fuga: las herramientas nunca devuelven etiquetas ni tipologías, solo ven transferencias
+  hasta la hora de la alerta + horizonte (24 h por defecto, `--horizon-hours 0` para tiempo
+  real estricto) y los casos similares solo usan casos confirmados 7 días antes de la alerta.
+- Citas verificadas: el reporte SAR solo puede citar `edge_id` que devolvió alguna herramienta;
+  los inventados se quitan y se cuentan (tasa de citas alucinadas en la evaluación).
+- Humano en el ciclo: bloquear cuenta siempre pide aprobación. Checkpoints en SQLite por caso
+  (`artifacts/agents/checkpoints.db`) y casos + auditoría en `artifacts/agents/cases.db`, así se
+  puede aprobar horas después desde otro proceso, el CLI o el servidor MCP.
+- LLM agnóstico (`llm.py`): un cliente `httpx` para la API compatible con OpenAI (Ollama, Groq,
+  Gemini, OpenRouter), salida con JSON schema, respaldo a JSON mode, quita `<think>`, un turno de
+  reparación, cadena de respaldo si un free tier da 429, y modo grabar/reproducir para la demo
+  sin llaves. `fake` = política de reglas determinista para tests/CI (sus números NO son de un
+  LLM). Modelos por defecto (dic 2026): `qwen3:8b`, `openai/gpt-oss-120b` (Groq),
+  `gemini-3.8-flash`, `openai/gpt-oss-120b:free` (OpenRouter).
+- Servidor `sentinel-mcp` (`mcp_server.py`, SDK `mcp` 2.x, donde FastMCP ahora se llama
+  `MCPServer`): 12 herramientas + un prompt; stdio o streamable-http.
+- Langfuse opcional (`tracing.py`, SDK v5 basado en OpenTelemetry): una traza por caso con nodos,
+  generaciones (tokens, latencia) y herramientas. Verificado capturando el export OTLP.
+- Evaluación (`evaluate.py`, `sentinel agent-eval`): set dorado de la zona gris del periodo de
+  test (hasta 50% lavado), agente vs umbral del modelo, casos que el agente arregló y rompió,
+  tasa de escalamiento, exactitud de tipología, citas alucinadas, tokens y latencia por caso.
+- No se pudo probar con un LLM real desde la nube (la red no permite bajar modelos); todo lo
+  real queda para la PC de Amo con Ollama o con la llave de Groq.
+
+### Probarlo en Windows (PowerShell, en `PROYECTO_sentinel` con el .venv activo)
+```powershell
+pip install -e ".[agents,tracing]"
+sentinel aml-synth --out data/aml-synthetic --n-accounts 1500 --days 10 --n-attempts 48
+sentinel aml-train --data data/aml-synthetic/SYNTH_Trans.csv --out artifacts/aml-synthetic --dataset-name synthetic
+sentinel agent-investigate                      # LLM fake, pregunta si apruebas el bloqueo
+ollama pull qwen3:8b                            # con Ollama instalado
+sentinel agent-investigate --llm ollama
+$env:GROQ_API_KEY = "..."                       # llave gratis de console.groq.com
+sentinel agent-eval --llm groq,ollama --n-cases 200 --record artifacts/agent-eval/answers.jsonl
+sentinel mcp-serve --llm ollama                 # servidor MCP por stdio
+```
+
+### Pendientes de la fase 3
+- Correr `agent-eval` con Ollama y con Groq sobre AMLworld HI-Small (o una muestra con
+  `--nrows`) y pegar la tabla agente vs modelo en el README.
+- Grabar respuestas reales (`--record`) para el modo replay de la demo pública (fase 4).
+- Opcional: agente "data scientist" estilo SAGE y LLM-as-judge en Langfuse (fase 4).
+
 ## Fase 2: qué se hizo y decisiones
 - Dataset: IBM AMLworld HI-Small (Kaggle `ealtman2019/ibm-transactions-for-anti-money-laundering-aml`).
   Se leen `*_Trans.csv` y `*_Patterns.txt`; cada transferencia de lavado queda etiquetada con su

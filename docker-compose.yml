@@ -2,6 +2,9 @@
 #   docker compose up -d            # Neo4j + Redpanda + Redis (+ Redpanda Console)
 #   Neo4j Browser:      http://localhost:7474   (user neo4j / password sentinel-dev)
 #   Redpanda Console:   http://localhost:8080
+#   docker compose --profile llm up -d ollama   # optional local LLM for the phase 3 agents
+#   docker compose exec ollama ollama pull qwen3:8b
+# (On Windows/macOS the native Ollama app is simpler and uses the GPU directly.)
 services:
   neo4j:
     image: neo4j:5-community
@@ -34,5 +37,12 @@ services:
     image: redis:7-alpine
     ports: ["6379:6379"]
 
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["llm"]
+    ports: ["11434:11434"]
+    volumes: ["ollama-models:/root/.ollama"]
+
 volumes:
   neo4j-data:
+  ollama-models:

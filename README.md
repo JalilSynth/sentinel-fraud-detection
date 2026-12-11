@@ -200,6 +200,7 @@ src/sentinel/
   data/          IEEE-CIS and BAF loaders, synthetic generator
   graph/         AMLworld loader, graph features, LightGBM + PNA GNN, motifs, Neo4j, HTML graph
   stream/        Redpanda bus, Redis feature store, real-time scorer
+  agents/        LangGraph investigation graph, tools, LLM providers, MCP server, evaluation
   features/      entity keys, velocity (batch + streaming), FeatureBuilder
   models/        LightGBM champion, baseline, reason codes
   evaluation/    ranking metrics, cost model, fairness, drift (PSI)
@@ -209,17 +210,143 @@ src/sentinel/
   baf.py         fairness and drift study
   cli.py         `sentinel` command
 notebooks/       Kaggle notebooks (champion, TabPFN, AML baselines, GNN, BAF fairness)
-docker-compose.yml  Neo4j, Redpanda, Redis for the real-time stack
+docker-compose.yml  Neo4j, Redpanda, Redis for the real-time stack (+ Ollama profile)
 tests/           pytest suite, runs on synthetic data
 ```
+
+## Phase 3: agents that investigate gray-zone alerts
+
+The models score every transfer in milliseconds. Most alerts are clear, but some land in a
+**gray zone** where the model is unsure. Only those reach a small team of LLM agents built
+with LangGraph; they pull evidence through tools, write a report that cites transfer ids,
+and **a human approves any account block**. The same tools are published as an MCP server, so
+an analyst can investigate from any MCP client.
+
+```mermaid
+flowchart LR
+    A[Alert + score<br/>+ reason codes] --> G{gate<br/>plain code}
+    G -- below gray zone --> F[finalize<br/>case store + audit]
+    G -- gray --> T[triage agent]
+    G -- above --> C[collect evidence]
+    T -- close --> F
+    T -- investigate / escalate --> C
+    C --> I[investigator agent]
+    I -- tool call --> R[run_tool<br/>profile, motifs, neighbours,<br/>money path, similar cases]
+    R --> I
+    I -- finish --> S[summarize] --> W[report writer<br/>SAR draft, citation check]
+    W -- close / monitor --> F
+    W -- block + SAR --> H[human review<br/>interrupt]
+    H --> F
+```
+
+Design choices worth calling out:
+
+- **The LLM does not score transactions.** Classifiers stay the detection layer: a 2026
+  study found a Llama 3.3 70B agent right 65% of the time on PaySim against 72% for XGBoost
+  ([arXiv:2607.19266](https://arxiv.org/pdf/2607.19266)). Agents only work the alerts the
+  model is unsure about, and code, not a prompt, decides which those are.
+- **Structured outputs everywhere.** Triage, each investigator step, the conclusion and the
+  report are Pydantic models. The client asks for JSON schema output, falls back to JSON mode,
+  strips `<think>` blocks and allows one repair turn, so 8B local models work too.
+- **No leakage into the agents.** Tools never return labels or typologies, see only
+  transfers up to the alert time plus an investigation horizon (`--horizon-hours`, default
+  24, `0` for strict real time), and `similar_cases` searches only cases confirmed at least a
+  week before the alert. Tests check all three.
+- **Citations are verified.** Any transfer id in the report that no tool returned is removed
+  and counted as a hallucinated citation.
+- **Human in the loop that survives restarts.** A block pauses the graph with LangGraph's
+  `interrupt()`; state is checkpointed in SQLite per case, so the analyst can approve hours
+  later from another process, the MCP server or the CLI. Every step lands in an audit table
+  (who decided what, when, on which evidence).
+- **$0 and provider-agnostic.** Ollama locally for development, Groq's free tier for the
+  demo, Gemini (AI Studio) and OpenRouter free models as fallbacks, all through the
+  OpenAI-compatible API with one small `httpx` client. A chain like `groq,gemini,openrouter`
+  moves to the next provider on rate limits. A record/replay mode lets the public demo show
+  real model answers without any key, and tests run offline with a deterministic fake model.
+- **Observable.** With Langfuse configured, each case is one trace: graph nodes as spans,
+  every LLM call as a generation with tokens and latency, every tool call as a tool span.
+
+### Try it (no keys, no download)
+
+```bash
+pip install -e ".[agents]"
+sentinel aml-synth --out data/aml-synthetic --n-accounts 1500 --days 10 --n-attempts 48
+sentinel aml-train --data data/aml-synthetic/SYNTH_Trans.csv --out artifacts/aml-synthetic --dataset-name synthetic
+sentinel agent-investigate --decision defer      # top gray-zone alert; pauses if it recommends a block
+sentinel agent-cases                             # case list with status
+sentinel agent-review <CASE_ID> --decision approve --analyst you
+sentinel agent-eval --n-cases 200                # agent vs model, writes artifacts/agent-eval/
+```
+
+Without `--llm` (or `SENTINEL_LLM`) the agents run on `fake`, a transparent rules policy, so
+everything works offline; its numbers are a rules baseline, not an LLM result.
+
+### With a real model (free)
+
+```bash
+# Local: install Ollama, then
+ollama pull qwen3:8b
+sentinel agent-investigate --llm ollama
+
+# Free cloud tiers (keys from console.groq.com, aistudio.google.com, openrouter.ai)
+export GROQ_API_KEY=...  GEMINI_API_KEY=...  OPENROUTER_API_KEY=...
+sentinel agent-eval --llm groq,gemini,openrouter --n-cases 200 --record artifacts/agent-eval/answers.jsonl
+sentinel agent-investigate --llm replay:artifacts/agent-eval/answers.jsonl   # replay, no key
+```
+
+Models are set per provider with `SENTINEL_OLLAMA_MODEL`, `SENTINEL_GROQ_MODEL`,
+`SENTINEL_GEMINI_MODEL` and `SENTINEL_OPENROUTER_MODEL` (defaults: `qwen3:8b`,
+`openai/gpt-oss-120b`, `gemini-3.8-flash`, `openai/gpt-oss-120b:free`). See `.env.example`.
+
+### sentinel-mcp
+
+```bash
+sentinel mcp-serve                                        # stdio, for desktop clients
+sentinel mcp-serve --transport streamable-http --port 8765  # http://127.0.0.1:8765/mcp
+```
+
+Tools: `list_alerts`, `score_transaction`, `account_profile`, `find_patterns`,
+`graph_neighbors`, `money_path`, `similar_cases`, `open_case`, `investigate_case`,
+`review_case`, `get_case`, `list_cases`, plus an `investigate_alert` prompt. A client entry
+looks like this (use the absolute path of the repository as `cwd`):
+
+```json
+{
+  "mcpServers": {
+    "sentinel": {
+      "command": "sentinel",
+      "args": ["mcp-serve", "--llm", "ollama"],
+      "cwd": "/path/to/sentinel-fraud-detection"
+    }
+  }
+}
+```
+
+Add `--neo4j` to `mcp-serve` or `agent-investigate` to answer neighbourhood and money-path
+questions from the Neo4j graph of phase 2 instead of pandas.
+
+### Tracing with Langfuse
+
+`pip install -e ".[tracing]"`, then set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and
+`LANGFUSE_HOST` (the free Cloud Hobby plan, or a self-hosted Langfuse). Nothing else changes;
+without the keys tracing is off.
+
+### Evaluation: agent vs model
+
+`sentinel agent-eval` builds a golden set from gray-zone transfers of the **test period
+only** (up to half laundering), runs the whole graph on each case with the human step
+auto-approved, and compares the agents' decision with the model threshold on the same cases:
+accuracy, precision, recall, F1, cases the agents fixed and broke, escalation rate, typology
+accuracy, hallucinated citations, and LLM calls, tokens and latency per case. The table for
+real LLMs on AMLworld will be added after the first run with Ollama and Groq.
 
 ## Roadmap
 
 1. **Tabular core** (done): leak-free features, champion model, cost threshold,
    explanations, fairness and drift.
-2. **Graph and streaming** (this release): money-laundering graphs (IBM AMLworld) with a PNA
+2. **Graph and streaming** (done): money-laundering graphs (IBM AMLworld) with a PNA
    GNN, Neo4j investigation graph, Redpanda and Redis for real-time scoring.
-3. **Agents:** a LangGraph investigator that pulls evidence, explains a case and drafts the
-   analyst report, running on local or free-tier LLMs, plus an MCP server exposing Sentinel's
-   tools.
+3. **Agents** (this release): a LangGraph team (triage, investigator, report writer) on
+   gray-zone alerts with human approval, local or free-tier LLMs, the `sentinel-mcp` server,
+   Langfuse tracing and an agent-vs-model evaluation.
 4. **Demo and MLOps:** public dashboard, monitoring and evaluation of the agents.

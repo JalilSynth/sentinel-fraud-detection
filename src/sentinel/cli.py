@@ -311,5 +311,242 @@ def stream_demo(
     )
 
 
+# --------------------------------------------------------------------------- phase 3: agents
+AGENT_DATA = typer.Option(Path("data/aml-synthetic/SYNTH_Trans.csv"), help="*_Trans.csv")
+AGENT_ARTIFACTS = typer.Option(Path("artifacts/aml-synthetic"), help="from sentinel aml-train")
+AGENT_LLM = typer.Option(
+    None, help="fake | ollama | groq | gemini | openrouter | chain like groq,gemini | replay:FILE"
+)
+AGENT_CASES = typer.Option(Path("artifacts/agents/cases.db"), help="SQLite case store")
+AGENT_CKPT = typer.Option(Path("artifacts/agents/checkpoints.db"), help="LangGraph checkpoints")
+
+
+def _investigator(
+    data: Path,
+    artifacts: Path,
+    llm: str | None,
+    cases: Path | None,
+    checkpoint: Path | None,
+    nrows: int | None = None,
+    low: float | None = None,
+    high: float | None = None,
+    horizon_hours: float = 24.0,
+    max_steps: int = 4,
+    record: Path | None = None,
+    neo4j: bool = False,
+):
+    from sentinel.agents.cases import CaseStore
+    from sentinel.agents.graph import Investigator
+    from sentinel.agents.llm import RecordingLLM, llm_from_env
+    from sentinel.agents.tools import Toolkit, Workspace
+
+    ws = Workspace.from_csv(data, artifacts, nrows=nrows)
+    gq = None
+    if neo4j:
+        import os
+
+        from neo4j import GraphDatabase
+
+        from sentinel.graph.neo4j_store import GraphQueries
+
+        drv = GraphDatabase.driver(
+            os.getenv("SENTINEL_NEO4J", "bolt://localhost:7687"),
+            auth=(os.getenv("NEO4J_USER", "neo4j"), os.getenv("NEO4J_PASSWORD", "sentinel-dev")),
+        )
+        gq = GraphQueries(drv)
+    model = llm_from_env(llm)
+    if record is not None:
+        model = RecordingLLM(model, record)
+    return Investigator(
+        Toolkit(ws, graph_queries=gq),
+        model,
+        store=CaseStore(cases) if cases else None,
+        zone=ws.gray_zone(low, high),
+        horizon_hours=horizon_hours,
+        max_steps=max_steps,
+        checkpoint=checkpoint,
+    )
+
+
+def _show_case(res: dict) -> None:
+    st = res["state"]
+    case = st["case"]
+    typer.echo(
+        f"Case {res['case_id']}: transfer {case['edge_id']} {case['src']} -> {case['dst']} "
+        f"${case['amount_usd']:,.0f}, score {case['score']:.4f} ({st.get('band')} zone)"
+    )
+    if st.get("triage"):
+        t = st["triage"]
+        typer.echo(f"  triage ({t.get('by')}): {t['action']} - {t.get('rationale', '')}")
+    for e in st.get("evidence", []):
+        typer.echo(f"  tool {e['tool']}({json.dumps(e['args'])})")
+    if st.get("report"):
+        r = st["report"]
+        typer.echo(
+            f"  report: {r['title']} | {r['typology']} | recommends {r['recommended_action']}"
+        )
+        typer.echo(f"  narrative: {r['narrative'][:600]}")
+        typer.echo(f"  citations: {st.get('citations')}")
+    if st.get("final"):
+        f = st["final"]
+        typer.echo(
+            f"  FINAL: {f['action']} by {f['decided_by']} | {f['llm_calls']} LLM calls, "
+            f"{f['prompt_tokens'] + f['completion_tokens']} tokens, "
+            f"{f['llm_latency_ms']:.0f} ms LLM"
+        )
+
+
+@app.command("agent-investigate")
+def agent_investigate(
+    edge_id: int = typer.Argument(None, help="Transfer id; default: the top gray-zone alert"),
+    data: Path = AGENT_DATA,
+    artifacts: Path = AGENT_ARTIFACTS,
+    llm: str = AGENT_LLM,
+    cases: Path = AGENT_CASES,
+    checkpoint: Path = AGENT_CKPT,
+    decision: str = typer.Option("prompt", help="prompt | approve | reject | defer"),
+    analyst: str = typer.Option("analyst", help="Name recorded in the audit trail"),
+    low: float = typer.Option(None, help="Gray zone lower bound (default threshold/2)"),
+    high: float = typer.Option(None, help="Gray zone upper bound (default max(0.5, 2x thr))"),
+    horizon_hours: float = typer.Option(24.0, help="How far past the alert the tools can see"),
+    max_steps: int = 4,
+    neo4j: bool = typer.Option(False, help="Answer graph queries from Neo4j"),
+):
+    """Run the agent team on one alert; asks you to approve any block (human in the loop)."""
+    inv = _investigator(
+        data,
+        artifacts,
+        llm,
+        cases,
+        checkpoint,
+        None,
+        low,
+        high,
+        horizon_hours,
+        max_steps,
+        neo4j=neo4j,
+    )
+    if edge_id is None:
+        alerts = inv.tk.ws.alerts(inv.zone, limit=1)
+        if not alerts:
+            raise typer.BadParameter("no gray-zone alerts; pass an edge id or widen --low/--high")
+        edge_id = alerts[0]["edge_id"]
+    typer.echo(f"LLM: {inv.llm.name}")
+    res = inv.start(edge_id)
+    _show_case(res)
+    if res["status"] != "pending_review":
+        return
+    if decision == "defer":
+        typer.echo(
+            f"Paused. Resume later: sentinel agent-review {res['case_id']} --decision approve"
+        )
+        return
+    if decision == "prompt":
+        ok = typer.confirm("Approve blocking the subject accounts and filing the SAR?")
+        decision = "approve" if ok else "reject"
+    res = inv.resume(res["case_id"], {"decision": decision, "analyst": analyst})
+    _show_case(res)
+
+
+@app.command("agent-review")
+def agent_review(
+    case_id: str,
+    decision: str = typer.Option(..., help="approve | reject"),
+    analyst: str = "analyst",
+    note: str = "",
+    data: Path = AGENT_DATA,
+    artifacts: Path = AGENT_ARTIFACTS,
+    llm: str = AGENT_LLM,
+    cases: Path = AGENT_CASES,
+    checkpoint: Path = AGENT_CKPT,
+):
+    """Resume a paused case (possibly hours later, from another process)."""
+    inv = _investigator(data, artifacts, llm, cases, checkpoint)
+    row = inv.store.get(case_id)
+    if row is None or row["status"] != "pending_review":
+        raise typer.BadParameter(f"{case_id} is not waiting for review")
+    res = inv.resume(case_id, {"decision": decision, "analyst": analyst, "note": note})
+    _show_case(res)
+
+
+@app.command("agent-cases")
+def agent_cases(
+    status: str = typer.Option(None, help="open | pending_review | closed | approved | rejected"),
+    cases: Path = AGENT_CASES,
+    case_id: str = typer.Option(None, help="Show one case with its audit trail"),
+):
+    """List cases, or show one case's audit trail."""
+    from sentinel.agents.cases import CaseStore
+
+    store = CaseStore(cases)
+    if case_id:
+        typer.echo(
+            json.dumps({**(store.get(case_id) or {}), "audit": store.audit(case_id)}, indent=1)
+        )
+        return
+    for c in store.list(status, 100):
+        typer.echo(
+            f"{c['case_id']:<22} edge {c['edge_id']:<9} {c['status']:<15} "
+            f"{c['final_action'] or '-':<20} {c['decided_by'] or '-'}"
+        )
+
+
+@app.command("agent-eval")
+def agent_eval(
+    data: Path = AGENT_DATA,
+    artifacts: Path = AGENT_ARTIFACTS,
+    llm: str = AGENT_LLM,
+    n_cases: int = typer.Option(200, help="Size of the golden set"),
+    out: Path = Path("artifacts/agent-eval"),
+    nrows: int = None,
+    low: float = None,
+    high: float = None,
+    horizon_hours: float = 24.0,
+    max_steps: int = 4,
+    seed: int = 0,
+    record: Path = typer.Option(None, help="Save every LLM answer here (for replay mode)"),
+):
+    """Agent vs model on a golden set of gray-zone cases: quality, cost and latency."""
+    from sentinel.agents.evaluate import evaluate, golden_set, report_markdown, write_eval
+
+    inv = _investigator(
+        data, artifacts, llm, None, None, nrows, low, high, horizon_hours, max_steps, record
+    )
+    gold = golden_set(inv.tk.ws, inv.zone, n=n_cases, seed=seed)
+    typer.echo(f"LLM: {inv.llm.name} | {len(gold)} cases ({int(gold['label'].sum())} laundering)")
+
+    def progress(i, n, row):
+        if i % 10 == 0 or i == n:
+            typer.echo(f"  {i}/{n} cases")
+
+    summary, df = evaluate(inv, gold, progress)
+    write_eval(out, summary, df)
+    typer.echo(report_markdown(summary))
+    typer.echo(f"-> {out}")
+
+
+@app.command("mcp-serve")
+def mcp_serve(
+    data: Path = AGENT_DATA,
+    artifacts: Path = AGENT_ARTIFACTS,
+    llm: str = AGENT_LLM,
+    cases: Path = AGENT_CASES,
+    checkpoint: Path = AGENT_CKPT,
+    transport: str = typer.Option("stdio", help="stdio | streamable-http"),
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    neo4j: bool = typer.Option(False, help="Answer graph queries from Neo4j"),
+):
+    """Serve the investigation tools over MCP (sentinel-mcp)."""
+    from sentinel.agents.mcp_server import build_server
+
+    inv = _investigator(data, artifacts, llm, cases, checkpoint, neo4j=neo4j)
+    server = build_server(inv)
+    if transport == "stdio":
+        server.run("stdio")
+    else:
+        server.run("streamable-http", host=host, port=port)
+
+
 if __name__ == "__main__":
     app()

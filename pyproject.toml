@@ -25,7 +25,7 @@ dependencies = [
 [project.optional-dependencies]
 explain = ["shap>=0.46", "matplotlib>=3.8"]
 tracking = ["mlflow>=2.16"]
-dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6"]
+dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6,<0.18"]
 
 [project.scripts]
 sentinel = "sentinel.cli:app"
@@ -40,9 +40,13 @@ addopts = "-q"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["sentinel"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/sentinel/cli.py" = ["B008"]  # typer.Option defaults are the documented pattern

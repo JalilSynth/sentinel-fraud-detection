@@ -22,7 +22,7 @@ agentes LLM que investigan casos. Todo lo visible para el público va en inglés
 | Fase | Contenido | Estado |
 | --- | --- | --- |
 | 1. Núcleo tabular | Features de velocidad sin fuga, split temporal, LightGBM vs baseline, umbral por costo, SHAP, fairness/drift con BAF, API FastAPI, tests y CI | Mergeado (PR #5, 11 dic 2026) |
-| 2. Grafos y streaming | AMLworld, features de grafo sin fuga, LightGBM con/sin grafo, GNN PNA (PyG), minero de motivos + HTML, Neo4j, Redpanda + Redis, docker-compose | En PR (dic 2026) |
+| 2. Grafos y streaming | AMLworld, features de grafo sin fuga, LightGBM con/sin grafo, GNN PNA (PyG), minero de motivos + HTML, Neo4j, Redpanda + Redis, docker-compose | Mergeado (PR #6, 11 dic 2026); números reales en el README |
 | 3. Agentes | LangGraph investigador, servidor MCP, LLM local/gratuito | Pendiente |
 | 4. Demo y MLOps | Dashboard público, monitoreo, evaluación de agentes | Pendiente |
 
@@ -49,6 +49,25 @@ agentes LLM que investigan casos. Todo lo visible para el público va en inglés
 - Probado en la nube con contenedores reales de Neo4j y Redpanda y un Redis local. CI nuevo:
   job `gnn` (torch CPU) y job `services` (Redis, Neo4j y Redpanda reales).
 
+## Resultados reales en Kaggle (11 dic 2026, ya en el README)
+- IEEE-CIS (test fuera de tiempo, gap 7 días, 88,581 filas, 3.48% fraude): LightGBM PR-AUC 0.560
+  vs 0.160 logística; ROC-AUC 0.907; recall@1%FPR 0.485, @5%FPR 0.664; el umbral por costo
+  atrapa 77.7% del fraude (81.4% del dinero) y baja el costo del fraude 67.7%.
+- AMLworld HI-Small (5.08M transferencias): LightGBM F1 0.27 -> 0.71, PR-AUC 0.18 -> 0.70,
+  precisión 0.30 -> 0.92 con features de grafo; recall sube en las 8 tipologías.
+- GNN PNA: PR-AUC 0.726, recall@1%FPR 0.879, F1 0.697 (LightGBM+grafo: 0.701 / 0.814 / 0.709);
+  más recall en las 8 tipologías, CYCLE 0.62 -> 0.87.
+- BAF: Base PR-AUC 0.193, recall@5%FPR 0.550, igualdad predictiva por edad 0.33; sin edad
+  0.189 / 0.549 / 0.43; Variant II PR-AUC 0.214, igualdad 0.15. Mayor drift: PSI velocity_4w 3.74,
+  velocity_24h 1.89.
+- TabPFN (notebook 02): pendiente. La primera corrida se quedó 31 min atorada. Causa probable:
+  los pesos de TabPFN 2.5+ (default 3.5) piden aceptar la licencia en Prior Labs y en un entorno
+  sin navegador la descarga espera. No es un token de Hugging Face sino `TABPFN_TOKEN`
+  (ux.priorlabs.ai > License). El notebook ahora: silencia los PerformanceWarning, nunca abre
+  navegador, lee el secreto `TABPFN_TOKEN` de Kaggle, hace una prueba de carga con timeout de
+  5 min antes del feature engineering y, si no hay token, usa los pesos TabPFN-2 (licencia
+  abierta).
+
 ## Cómo correrlo
 - Rápido sin descargas: `sentinel synth` y `sentinel train --data-dir data/synthetic ...`.
 - Fase 2 sin descargas: `sentinel aml-synth`, `sentinel aml-train`, `sentinel aml-explain`,
@@ -63,9 +82,9 @@ agentes LLM que investigan casos. Todo lo visible para el público va en inglés
 ## Pendientes
 - Crear el tag `v1.0` sobre `a1f6f4d` (GitHub > Releases > Draft a new release) y, si se
   quiere, borrar la rama `v1-legacy` después.
-- Primera corrida completa en Kaggle con IEEE-CIS y BAF; pegar los números reales en el README.
-- Correr los notebooks 03 (CPU) y 04 (GPU) con AMLworld HI-Small y pegar la tabla
-  LightGBM vs GNN en el README; regenerar `docs/laundering-ring-synthetic.png` con un anillo real.
+- Volver a correr el notebook 02 (TabPFN) con el secreto `TABPFN_TOKEN` en Kaggle y pegar la
+  tabla LightGBM vs TabPFN en el README.
+- Regenerar `docs/laundering-ring-synthetic.png` con un anillo real de AMLworld.
 - Fase 3 (agentes): usar `GraphQueries` y `explain_account` como herramientas del investigador.
 - Elegir licencia (MIT es lo usual en portafolio).
 - Al terminar el proyecto: agregarlo a la página web personal de Amo.

@@ -49,11 +49,21 @@ def make_transactions(
 
         if rng.random() < 0.08:
             # Legit shopping spree: a burst that looks like an attack but is not.
-            spree = float(rng.uniform(0, horizon)) + np.sort(rng.uniform(0, 7_200, int(rng.integers(3, 8))))
+            spree_start = float(rng.uniform(0, horizon))
+            spree = spree_start + np.sort(rng.uniform(0, 7_200, int(rng.integers(3, 8))))
             for t in spree[(spree < horizon) & (spree < attack_start)]:
                 rows.append(
-                    _row(rng, card1, addr1, card_open_day, t, base_amt * float(rng.uniform(1, 3)),
-                         email, device, fraud=False)
+                    _row(
+                        rng,
+                        card1,
+                        addr1,
+                        card_open_day,
+                        t,
+                        base_amt * float(rng.uniform(1, 3)),
+                        email,
+                        device,
+                        fraud=False,
+                    )
                 )
 
         if is_bad:
@@ -63,9 +73,15 @@ def make_transactions(
             for t in burst[burst < horizon]:
                 rows.append(
                     _row(
-                        rng, card1, addr1, card_open_day, t,
+                        rng,
+                        card1,
+                        addr1,
+                        card_open_day,
+                        t,
                         base_amt * float(rng.uniform(2.0, 6.0)),
-                        risky_email, rng.choice(_DEVICES, p=[0.3, 0.7]), fraud=True,
+                        risky_email,
+                        rng.choice(_DEVICES, p=[0.3, 0.7]),
+                        fraud=True,
                     )
                 )
 

@@ -14,6 +14,8 @@
 # !pip install -q tabpfn "git+https://github.com/JalilSynth/sentinel-fraud-detection.git"
 
 # %%
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 from tabpfn import TabPFNClassifier
@@ -27,7 +29,8 @@ from sentinel.split import temporal_split
 N_TRAIN = 10_000  # TabPFN context size; raise it if GPU memory allows
 N_FEATURES = 100
 
-df = load_ieee_cis("/kaggle/input/ieee-fraud-detection")
+DATA = next(Path("/kaggle/input").rglob("train_transaction.csv")).parent  # mount path varies
+df = load_ieee_cis(DATA)
 feats = build_raw_features(df)
 split = temporal_split(feats, TIME_COL, gap_days=7)
 fb = FeatureBuilder().fit(split.train)

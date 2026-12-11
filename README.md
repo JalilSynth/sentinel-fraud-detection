@@ -1,4 +1,4 @@
-# Sentinel 2.0: leak-free, cost-aware fraud detection
+# Sentinel 2.0: leak-free, cost-aware fraud and money-laundering detection
 
 [![CI](https://github.com/JalilSynth/sentinel-fraud-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/JalilSynth/sentinel-fraud-detection/actions/workflows/ci.yml)
 
@@ -7,7 +7,9 @@ threshold that minimises money lost, not a textbook metric. This repository is t
 Sentinel-X (v1, kept on the [`v1-legacy`](https://github.com/JalilSynth/sentinel-fraud-detection/tree/v1-legacy)
 branch) and grows in phases toward a multi-agent fraud investigation system.
 
-**Phase 1 (this release): the tabular core.**
+**Phase 1: the tabular core** (card fraud, below) and **phase 2: graphs and real time**
+(money laundering on IBM AMLworld with a graph neural network, Neo4j, Redpanda and Redis; see
+[Phase 2](#phase-2-money-laundering-graphs-and-real-time-scoring)).
 
 | | v1 (Sentinel-X) | v2 phase 1 |
 | --- | --- | --- |
@@ -86,6 +88,7 @@ features that pushed the score the most and the live velocity snapshot for that 
 | Dataset | Use | Get it |
 | --- | --- | --- |
 | [IEEE-CIS Fraud Detection](https://www.kaggle.com/c/ieee-fraud-detection) | Champion model | `kaggle competitions download -c ieee-fraud-detection -p data/raw/ieee-cis` (accept the rules first) |
+| [IBM AMLworld, NeurIPS 2023](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml) | Money-laundering graph (phase 2) | `kaggle datasets download -d ealtman2019/ibm-transactions-for-anti-money-laundering-aml -p data/raw/amlworld --unzip` |
 | [Bank Account Fraud (BAF), NeurIPS 2022](https://www.kaggle.com/datasets/sgpjesus/bank-account-fraud-dataset-neurips-2022) | Fairness and drift | `kaggle datasets download -d sgpjesus/bank-account-fraud-dataset-neurips-2022 -p data/raw/baf --unzip` |
 
 ```bash
@@ -94,19 +97,109 @@ sentinel train-baf --data-dir data/raw/baf --variant Base
 ```
 
 No local GPU is needed. `notebooks/01_kaggle_train_ieee_cis.py` trains the champion in a free
-Kaggle notebook, and `notebooks/02_kaggle_tabpfn_challenger.py` pits the TabPFN tabular
-foundation model against it on Kaggle's free GPU.
+Kaggle notebook, `notebooks/02_kaggle_tabpfn_challenger.py` pits the TabPFN tabular
+foundation model against it on Kaggle's free GPU, and `notebooks/05_kaggle_baf_fairness_drift.py`
+runs the BAF fairness and drift study (with and without the age attribute). The notebooks find
+the attached data under `/kaggle/input` themselves, since Kaggle's mount path changes.
 
 ## Results
 
 Real-data results are published in the model card after the first full Kaggle run
 (`artifacts/ieee/model_card.md`, `artifacts/baf/Base/baf_metrics.json`).
 
+## Phase 2: money-laundering graphs and real-time scoring
+
+Card fraud can be scored row by row. Money laundering cannot: a single transfer of $9,000
+looks normal until you see that the money came back to its sender four hops later. Phase 2
+adds a graph layer on [IBM AMLworld](https://www.kaggle.com/datasets/ealtman2019/ibm-transactions-for-anti-money-laundering-aml)
+(NeurIPS 2023), the largest public labelled laundering dataset: 5M transfers between 515k
+accounts in HI-Small, with every laundering attempt tagged by typology (fan-in, fan-out,
+cycle, scatter-gather, gather-scatter, stack, bipartite, random).
+
+![Scatter-gather laundering detected around one account (synthetic data)](docs/laundering-ring-synthetic.png)
+
+```mermaid
+flowchart LR
+    A[AMLworld transfers] --> B[Leak-free graph features<br/>fan-in/out, pass-through, 2-cycles]
+    B --> C[LightGBM<br/>edge-only vs + graph]
+    A --> D[PNA GNN<br/>PyTorch Geometric, Kaggle GPU]
+    C --> E[Model card<br/>F1, recall per typology]
+    D --> E
+    A --> F[(Neo4j<br/>investigation graph)]
+    F --> G[Cycles, fan-in, money paths<br/>tools for the phase 3 agent]
+    H[Redpanda topic<br/>transactions] --> I[Stream scorer]
+    J[(Redis<br/>online graph features)] <--> I
+    I --> K[Redpanda topic<br/>alerts + reason codes]
+    A --> L[Motif miner + HTML graph<br/>why was this flagged?]
+```
+
+What is in it:
+
+| Piece | What it does |
+| --- | --- |
+| `graph/amlworld.py` | Reads `*_Trans.csv` and `*_Patterns.txt`, labels every laundering transfer with its typology |
+| `graph/features.py` | 34 graph features per transfer from past transfers only: windowed in/out counts and sums for sender and receiver, distinct counterparties, money arriving before it leaves (pass-through), repeat and reverse transfers. Vectorised (seconds on 5M rows) and identical in batch, in memory and in Redis (tested) |
+| `graph/train.py` | LightGBM with edge features only vs with graph features, same out-of-time split as the AMLworld paper (60/20/20 by time), threshold for best F1 on validation, recall per typology |
+| `graph/gnn.py` | PNA graph neural network (reverse message passing, edge updates, Egressy et al. 2024) classifying transfers, with a built-in vectorised neighbour sampler so it needs only `torch` and `torch_geometric` |
+| `graph/patterns.py`, `graph/viz.py` | Finds the motif behind a flag (time-respecting cycles, fans, scatter-gather, gather-scatter) and draws it as a standalone HTML graph |
+| `graph/neo4j_store.py` | Loads transfers into Neo4j (Bolt batches, `neo4j-admin` CSVs or an AuraDB Free sample) and exposes investigation queries |
+| `stream/` | Redpanda bus, Redis feature store and a scorer that turns each transfer into a score, an alert and its reason codes |
+
+### Try it without downloading anything
+
+```bash
+pip install -e ".[dev]"
+sentinel aml-synth --out data/aml-synthetic          # AMLworld-shaped synthetic files
+sentinel aml-train --data data/aml-synthetic/SYNTH_Trans.csv --out artifacts/aml-synthetic --dataset-name synthetic
+sentinel aml-explain --data data/aml-synthetic/SYNTH_Trans.csv --out artifacts/aml-synthetic/ring.html
+sentinel stream-demo --limit 5000                    # replay + score in one process
+```
+
+On the synthetic data the graph features lift test F1 from about 0.1 to about 0.87. The
+synthetic data is deliberately easy, so these numbers only prove that the pipeline works.
+
+### Real-time stack (Docker)
+
+```bash
+docker compose up -d                                  # Neo4j, Redpanda (+ console), Redis
+pip install -e ".[stream,neo4j]"
+sentinel stream-produce --data data/aml-synthetic/SYNTH_Trans.csv --rate 200
+sentinel stream-score --artifacts artifacts/aml-synthetic --reset
+sentinel neo4j-load --data data/aml-synthetic/SYNTH_Trans.csv   # then open http://localhost:7474
+```
+
+Example Cypher in Neo4j Browser (time-respecting cycles through an account):
+
+```cypher
+MATCH p = (a:Account {id: $account})-[:TRANSFER*2..6]->(a)
+WHERE all(i IN range(0, size(relationships(p)) - 2)
+          WHERE relationships(p)[i].ts <= relationships(p)[i + 1].ts)
+RETURN p LIMIT 5
+```
+
+For all 5M HI-Small transfers, `neo4j-admin database import full` with the CSVs from
+`sentinel.graph.neo4j_store.export_admin_csv` is much faster than Bolt. For the free cloud
+tier (AuraDB Free: 200k nodes, 400k relationships) pass `--aura-sample`, which keeps every
+laundering transfer and its neighbourhood.
+
+### On real AMLworld data (free Kaggle notebooks)
+
+| Notebook | Hardware | Output |
+| --- | --- | --- |
+| `notebooks/03_kaggle_aml_graph_baselines.py` | CPU, ~15 min | LightGBM edge-only vs graph model card, a laundering ring as HTML |
+| `notebooks/04_kaggle_gnn_pna_amlworld.py` | GPU T4, ~1-2 h | PNA GNN metrics, per-transfer scores, comparison table with LightGBM |
+
+Reference point from the literature: PNA with reverse message passing and edge updates
+reaches about 0.68 minority-class F1 on HI-Medium, against 0.28 for a plain MLP (Egressy et
+al., 2024). The results table here is filled in after the first Kaggle run.
+
 ## Repository layout
 
 ```
 src/sentinel/
   data/          IEEE-CIS and BAF loaders, synthetic generator
+  graph/         AMLworld loader, graph features, LightGBM + PNA GNN, motifs, Neo4j, HTML graph
+  stream/        Redpanda bus, Redis feature store, real-time scorer
   features/      entity keys, velocity (batch + streaming), FeatureBuilder
   models/        LightGBM champion, baseline, reason codes
   evaluation/    ranking metrics, cost model, fairness, drift (PSI)
@@ -115,16 +208,17 @@ src/sentinel/
   train.py       training pipeline and model card
   baf.py         fairness and drift study
   cli.py         `sentinel` command
-notebooks/       Kaggle notebooks (champion, TabPFN challenger)
+notebooks/       Kaggle notebooks (champion, TabPFN, AML baselines, GNN, BAF fairness)
+docker-compose.yml  Neo4j, Redpanda, Redis for the real-time stack
 tests/           pytest suite, runs on synthetic data
 ```
 
 ## Roadmap
 
-1. **Tabular core** (this release): leak-free features, champion model, cost threshold,
+1. **Tabular core** (done): leak-free features, champion model, cost threshold,
    explanations, fairness and drift.
-2. **Graph and streaming:** money-laundering graphs (IBM AMLworld) with a GNN, Redpanda and
-   Redis for real-time scoring.
+2. **Graph and streaming** (this release): money-laundering graphs (IBM AMLworld) with a PNA
+   GNN, Neo4j investigation graph, Redpanda and Redis for real-time scoring.
 3. **Agents:** a LangGraph investigator that pulls evidence, explains a case and drafts the
    analyst report, running on local or free-tier LLMs, plus an MCP server exposing Sentinel's
    tools.

@@ -67,6 +67,8 @@ jobs:
           cache: pip
       - name: Start Redpanda
         run: |
+          # Docker Hub sometimes times out; retry the pull before starting the broker.
+          for i in 1 2 3 4 5; do docker pull -q redpandadata/redpanda:latest && break; sleep $((i * 10)); done
           docker run -d --name redpanda -p 19092:19092 redpandadata/redpanda:latest \
             redpanda start --mode dev-container --smp 1 \
             --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092 \

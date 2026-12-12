@@ -11,6 +11,17 @@ branch) and grows in phases toward a multi-agent fraud investigation system.
 (money laundering on IBM AMLworld with a graph neural network, Neo4j, Redpanda and Redis; see
 [Phase 2](#phase-2-money-laundering-graphs-and-real-time-scoring)).
 
+**Headline results on real data** (held-out test periods, free Kaggle hardware;
+[details](#results)):
+
+- **Card fraud (IEEE-CIS):** PR-AUC 0.560 vs 0.160 for a logistic baseline; the cost-optimal
+  threshold catches 77.7% of fraud (81.4% of fraud dollars) and cuts fraud cost by 67.7%.
+- **Money laundering (AMLworld, 5M transfers):** graph features lift F1 from 0.27 to 0.71 and
+  precision from 0.30 to 0.92; a PNA graph neural network reaches PR-AUC 0.726 and catches
+  88% of laundering at a 1% false-positive rate.
+- **Fairness (BAF):** dropping the age column barely changes predictive equality (0.33 to
+  0.43), evidence that proxies, not the column, drive the bias.
+
 | | v1 (Sentinel-X) | v2 phase 1 |
 | --- | --- | --- |
 | Data | ULB credit card (PCA features, 2 days) | IEEE-CIS (590k real e-commerce transactions, 434 raw columns) + BAF for fairness |
@@ -98,14 +109,73 @@ sentinel train-baf --data-dir data/raw/baf --variant Base
 
 No local GPU is needed. `notebooks/01_kaggle_train_ieee_cis.py` trains the champion in a free
 Kaggle notebook, `notebooks/02_kaggle_tabpfn_challenger.py` pits the TabPFN tabular
-foundation model against it on Kaggle's free GPU, and `notebooks/05_kaggle_baf_fairness_drift.py`
-runs the BAF fairness and drift study (with and without the age attribute). The notebooks find
+foundation model against it on Kaggle's free GPU (add a free Prior Labs token as the Kaggle
+secret `TABPFN_TOKEN` for the latest weights; see the top of the notebook), and
+`notebooks/05_kaggle_baf_fairness_drift.py` runs the BAF fairness and drift study (with and without the age attribute). The notebooks find
 the attached data under `/kaggle/input` themselves, since Kaggle's mount path changes.
 
 ## Results
 
-Real-data results are published in the model card after the first full Kaggle run
-(`artifacts/ieee/model_card.md`, `artifacts/baf/Base/baf_metrics.json`).
+All numbers below come from the free Kaggle notebooks in `notebooks/`, on held-out test
+periods the models never saw during training or threshold tuning (December 2026 run).
+
+### Card fraud: IEEE-CIS champion
+
+Out-of-time test set: 88,581 transactions (3.48% fraud) after a 7-day label-delay gap.
+
+| Model | PR-AUC | ROC-AUC | Recall at 1% FPR | Recall at 5% FPR |
+| --- | --- | --- | --- | --- |
+| Logistic baseline | 0.160 | | | |
+| **LightGBM champion** | **0.560** | **0.907** | **0.485** | **0.664** |
+
+At the cost-optimal threshold (picked on validation, applied once to test) the champion
+catches **77.7% of fraudulent transactions and 81.4% of fraud dollars**, and cuts the total
+cost of fraud (losses plus analyst reviews) by **67.7%** against approving everything.
+PR-AUC is 3.5 times the logistic baseline, and 16 times the 0.035 a random ranking would score.
+
+TabPFN challenger (`notebooks/02`): **pending.** The first Kaggle run stalled while
+downloading the model weights, which now need a Prior Labs licence token. The notebook now
+checks the weights first and fails within minutes with instructions, and falls back to the
+openly licensed TabPFN-2 weights when no token is set.
+
+### Money laundering: IBM AMLworld HI-Small
+
+5.08M transfers, 60/20/20 out-of-time split, threshold chosen for best F1 on validation.
+Metrics are for the laundering (minority) class.
+
+| Model | PR-AUC | F1 | Precision | Recall at 1% FPR |
+| --- | --- | --- | --- | --- |
+| LightGBM, transfer features only | 0.18 | 0.27 | 0.30 | |
+| LightGBM + 34 graph features | 0.701 | 0.709 | 0.92 | 0.814 |
+| **PNA GNN** (PyTorch Geometric) | **0.726** | 0.697 | | **0.879** |
+
+Graph context is what makes laundering visible: the same LightGBM goes from 0.27 to 0.71 F1
+and from 30% to 92% precision once it sees how money flows around each account. Recall rises
+in all 8 laundering typologies, for example fan-in 0.40 to 0.85 and gather-scatter 0.29 to
+0.83. The GNN, which learns from the raw graph instead of hand-built features, matches that
+F1 (0.697 vs 0.709), ranks better (PR-AUC 0.726, recall at 1% FPR 0.879) and has
+higher recall than LightGBM + graph in all 8 typologies, most of all on cycles (0.62 to 0.87),
+the pattern hand-built features capture worst. For reference, Egressy et al. (2024) report
+about 0.68 minority F1 for the same architecture on HI-Medium.
+
+### Fairness and drift: Bank Account Fraud (BAF)
+
+LightGBM trained on months 0-5, tested on months 6-7 at a 5% global false-positive rate.
+Predictive equality is the ratio of false-positive rates between age groups (1.0 means equal
+treatment).
+
+| Variant | PR-AUC | Recall at 5% FPR | Predictive equality (age) |
+| --- | --- | --- | --- |
+| Base | 0.193 | 0.550 | 0.33 |
+| Base, age column dropped | 0.189 | 0.549 | 0.43 |
+| Variant II | 0.214 | | 0.15 |
+
+Dropping the protected attribute costs almost no accuracy (PR-AUC 0.193 to 0.189) yet barely
+improves fairness (0.33 to 0.43): other features act as proxies for age, so "fairness through
+unawareness" is not enough and a group-aware threshold or constraint is needed. The largest
+month-over-month drift is in the velocity features (PSI 3.74 for `velocity_4w` and 1.89 for
+`velocity_24h`, where above 0.25 is usually treated as major drift), which argues for
+scheduled retraining and drift alerts in production.
 
 ## Phase 2: money-laundering graphs and real-time scoring
 
@@ -191,7 +261,7 @@ laundering transfer and its neighbourhood.
 
 Reference point from the literature: PNA with reverse message passing and edge updates
 reaches about 0.68 minority-class F1 on HI-Medium, against 0.28 for a plain MLP (Egressy et
-al., 2024). The results table here is filled in after the first Kaggle run.
+al., 2024). Our results on HI-Small are in [Results](#money-laundering-ibm-amlworld-hi-small).
 
 ## Repository layout
 

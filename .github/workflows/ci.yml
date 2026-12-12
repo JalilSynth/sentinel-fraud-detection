@@ -18,10 +18,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,agents]"
       - name: Lint
         run: ruff check src tests && ruff format --check src tests
-      - name: Test (GNN tests skip without torch)
+      - name: Test (GNN tests skip without torch; agents use an offline fake LLM)
         run: pytest
       - name: Smoke test the CLI on synthetic data
         run: |
@@ -31,6 +31,8 @@ jobs:
           sentinel aml-train --data data/aml-synthetic/SYNTH_Trans.csv --out artifacts/aml-synthetic --dataset-name synthetic
           sentinel aml-explain --data data/aml-synthetic/SYNTH_Trans.csv --out artifacts/aml-synthetic/ring.html
           sentinel stream-demo --limit 3000
+          sentinel agent-investigate --decision defer
+          sentinel agent-eval --n-cases 40 --out artifacts/agent-eval
 
   gnn:
     runs-on: ubuntu-latest

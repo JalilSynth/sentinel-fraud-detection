@@ -19,3 +19,6 @@ mlflow.db
 # OS
 .DS_Store
 dump.rdb
+
+# Secrets
+.env

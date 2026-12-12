@@ -245,8 +245,13 @@ def stream_score(
     max_messages: int | None = None,
     idle_timeout: float = typer.Option(30.0, help="Stop after this many idle seconds (0 = never)"),
     reset: bool = typer.Option(False, help="Clear the Redis feature state first"),
+    metrics_port: int = typer.Option(0, help="Expose Prometheus /metrics on this port (0 = off)"),
 ):
     """Consume transfers, update Redis features, score them and publish alerts."""
+    from sentinel import monitoring
+
+    if monitoring.serve(metrics_port):
+        typer.echo(f"Prometheus metrics on http://0.0.0.0:{metrics_port}/metrics")
     from sentinel.stream.bus import KafkaBus
     from sentinel.stream.redis_store import RedisGraphFeatureStore
     from sentinel.stream.scorer import AmlModel, StreamScorer
@@ -505,9 +510,22 @@ def agent_eval(
     max_steps: int = 4,
     seed: int = 0,
     record: Path = typer.Option(None, help="Save every LLM answer here (for replay mode)"),
+    judge: str = typer.Option(None, help="LLM-as-judge for the reports (same specs as --llm)"),
+    min_agent_f1: float = typer.Option(None, help="Gate: fail if agent F1 is lower"),
+    max_hallucination: float = typer.Option(None, help="Gate: max hallucinated citation rate"),
+    min_judge: float = typer.Option(None, help="Gate: min mean judge score (1-5)"),
 ):
-    """Agent vs model on a golden set of gray-zone cases: quality, cost and latency."""
-    from sentinel.agents.evaluate import evaluate, golden_set, report_markdown, write_eval
+    """Agent vs model on a golden set of gray-zone cases: quality, cost and latency.
+
+    With gate options it exits with code 1 on a regression (used in CI)."""
+    from sentinel.agents.evaluate import (
+        check_gate,
+        evaluate,
+        golden_set,
+        report_markdown,
+        write_eval,
+    )
+    from sentinel.agents.llm import llm_from_env
 
     inv = _investigator(
         data, artifacts, llm, None, None, nrows, low, high, horizon_hours, max_steps, record
@@ -519,10 +537,14 @@ def agent_eval(
         if i % 10 == 0 or i == n:
             typer.echo(f"  {i}/{n} cases")
 
-    summary, df = evaluate(inv, gold, progress)
+    summary, df = evaluate(inv, gold, progress, judge=llm_from_env(judge) if judge else None)
     write_eval(out, summary, df)
     typer.echo(report_markdown(summary))
     typer.echo(f"-> {out}")
+    fails = check_gate(summary, min_agent_f1, max_hallucination, min_judge)
+    if fails:
+        typer.echo("GATE FAILED: " + "; ".join(fails))
+        raise typer.Exit(1)
 
 
 @app.command("mcp-serve")
@@ -536,9 +558,13 @@ def mcp_serve(
     host: str = "127.0.0.1",
     port: int = 8765,
     neo4j: bool = typer.Option(False, help="Answer graph queries from Neo4j"),
+    metrics_port: int = typer.Option(0, help="Expose Prometheus /metrics on this port (0 = off)"),
 ):
     """Serve the investigation tools over MCP (sentinel-mcp)."""
+    from sentinel import monitoring
     from sentinel.agents.mcp_server import build_server
+
+    monitoring.serve(metrics_port)
 
     inv = _investigator(data, artifacts, llm, cases, checkpoint, neo4j=neo4j)
     server = build_server(inv)

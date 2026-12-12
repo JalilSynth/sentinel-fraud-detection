@@ -19,6 +19,7 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
+from sentinel import monitoring
 from sentinel.graph.features import ALL_FEATURES, edge_features
 from sentinel.models.lgbm import reason_codes
 
@@ -85,7 +86,9 @@ class StreamScorer:
                 self.bus.publish(self.alerts_topic, result, key=str(tx["src"]))
             self.stats["alerts"] += 1
         self.stats["scored"] += 1
-        result["latency_ms"] = round((time.perf_counter() - t0) * 1_000, 3)
+        elapsed = time.perf_counter() - t0
+        monitoring.record_score(score, result["decision"], elapsed)
+        result["latency_ms"] = round(elapsed * 1_000, 3)
         self.stats["latency_ms_sum"] += result["latency_ms"]
         return result
 

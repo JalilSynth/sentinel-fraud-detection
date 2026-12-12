@@ -24,12 +24,35 @@ agentes LLM que investigan casos. Todo lo visible para el público va en inglés
 | 1. Núcleo tabular | Features de velocidad sin fuga, split temporal, LightGBM vs baseline, umbral por costo, SHAP, fairness/drift con BAF, API FastAPI, tests y CI | Mergeado (PR #5, 11 dic 2026) |
 | 2. Grafos y streaming | AMLworld, features de grafo sin fuga, LightGBM con/sin grafo, GNN PNA (PyG), minero de motivos + HTML, Neo4j, Redpanda + Redis, docker-compose | Mergeado (PR #6, 11 dic 2026); números reales en el README |
 | 3. Agentes | LangGraph (triage, investigador, redactor) en zona gris, aprobación humana con interrupt, servidor sentinel-mcp, LLM local/gratuito con respaldo, Langfuse, evaluación agente vs modelo | Mergeado (PR #8, 12 dic 2026); falta corrida con LLM real |
-| 4. Demo y MLOps | Dashboard público, monitoreo, evaluación de agentes | Pendiente |
+| 4. Demo y MLOps | Consola Streamlit con modo replay (Community Cloud), Prometheus + Grafana, LLM-as-judge, gate de evaluación en CI, guion de video | En PR (12 dic 2026) |
 
 ## Bugs de la v1 corregidos en la fase 1
 - El `StandardScaler` se ajustaba con todo el dataset antes del split (fuga de información).
 - La app ponía en cero 25 de las 28 variables, así que las predicciones no reflejaban el modelo.
 - Split aleatorio (sobreestima el rendimiento en fraude), SMOTE, umbral fijo de 0.5, sin tests.
+
+## Fase 4: qué se hizo y decisiones (en PR, 12 dic 2026)
+- `streamlit_app.py` (raíz, lo pide Community Cloud): pestañas Live stream (StreamScorer real con
+  feature store en memoria, calentado con el 70% inicial), Case queue (agentes, grafo del
+  remitente, aprobar/rechazar, auditoría, verdad oculta al final), Results (números reales de
+  `docs/results.json`, copiados del README) y How it works. Sin llaves ni descargas: al arrancar
+  genera datos sintéticos y entrena (`sentinel/demo.py`). Modelos: reglas, replay
+  (`demo/answers.jsonl`) o Groq/Gemini si hay llave en Secrets. `requirements.txt` = `.[agents,demo]`.
+- Monitoreo (`sentinel/monitoring.py`): métricas Prometheus en scorer, API (`/metrics`) y agentes;
+  `--metrics-port` en `stream-score` y `mcp-serve`. `docker compose --profile monitoring` levanta
+  Prometheus y Grafana con dashboard provisionado (`monitoring/`), acceso anónimo de solo
+  lectura en local. Probado con contenedores reales en la nube (captura en `docs/`).
+- LLM-as-judge (`agents/judge.py`): califica cada SAR (grounded, complete, actionable 1-5), va a
+  la evaluación y a Langfuse como score de la sesión. `agent-eval` tiene gates
+  (`--min-agent-f1`, `--max-hallucination`, `--min-judge`) y CI los corre con el modelo fake.
+- Guion del video de 3 min: `docs/demo-video-script.md`.
+- Versión 2.0.0b1.
+
+### Pendientes de la fase 4 (los hace Amo)
+- Publicar la demo: share.streamlit.io > New app > repo, rama `main`, archivo `streamlit_app.py`.
+- Correr `agent-eval` con Ollama/Groq y grabar `demo/answers.jsonl` (ver `demo/README.md`) con los
+  mismos datos de `artifacts/demo/` que usa la app; subirlo para el modo replay.
+- Grabar el video con el guion y poner los links (demo y video) en el README.
 
 ## Fase 3: qué se hizo y decisiones (PR #8, 12 dic 2026)
 - Paquete `src/sentinel/agents/`: grafo LangGraph (`graph.py`) con `gate` (código, no LLM) ->

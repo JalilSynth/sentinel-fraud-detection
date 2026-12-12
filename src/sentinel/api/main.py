@@ -6,12 +6,13 @@ SENTINEL_ARTIFACTS=artifacts/ieee uvicorn sentinel.api.main:app --reload
 from __future__ import annotations
 
 import os
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from sentinel import __version__
+from sentinel import __version__, monitoring
 from sentinel.predictor import Predictor
 
 _state: dict = {}
@@ -29,6 +30,10 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Sentinel fraud scoring API", version=__version__, lifespan=lifespan)
+if monitoring.ENABLED:
+    from prometheus_client import make_asgi_app
+
+    app.mount("/metrics", make_asgi_app())
 
 
 class Transaction(BaseModel):
@@ -80,4 +85,7 @@ def model_info() -> dict:
 
 @app.post("/v1/score", response_model=Score)
 def score(tx: Transaction, update_history: bool = True) -> Score:
-    return Score(**_predictor().score(tx.model_dump(exclude_none=True), update_history))
+    t0 = time.perf_counter()
+    out = _predictor().score(tx.model_dump(exclude_none=True), update_history)
+    monitoring.record_score(out["fraud_probability"], out["decision"], time.perf_counter() - t0)
+    return Score(**out)

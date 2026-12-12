@@ -5,6 +5,7 @@
 #   docker compose --profile llm up -d ollama   # optional local LLM for the phase 3 agents
 #   docker compose exec ollama ollama pull qwen3:8b
 # (On Windows/macOS the native Ollama app is simpler and uses the GPU directly.)
+#   docker compose --profile monitoring up -d   # Prometheus :9090 + Grafana :3000 (admin/sentinel)
 services:
   neo4j:
     image: neo4j:5-community
@@ -42,6 +43,27 @@ services:
     profiles: ["llm"]
     ports: ["11434:11434"]
     volumes: ["ollama-models:/root/.ollama"]
+
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["monitoring"]
+    ports: ["9090:9090"]
+    volumes: ["./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+
+  grafana:
+    image: grafana/grafana:latest
+    profiles: ["monitoring"]
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: sentinel
+      GF_AUTH_ANONYMOUS_ENABLED: "true"  # local only: view dashboards without logging in
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/sentinel.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]
 
 volumes:
   neo4j-data:

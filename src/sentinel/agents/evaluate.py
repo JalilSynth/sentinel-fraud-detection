@@ -24,6 +24,8 @@ import numpy as np
 import pandas as pd
 
 from sentinel.agents.graph import Investigator
+from sentinel.agents.judge import judge_case
+from sentinel.agents.llm import LLM
 from sentinel.agents.tools import GrayZone, Workspace
 
 
@@ -71,7 +73,10 @@ def _binary(y, p) -> dict:
     }
 
 
-def evaluate(inv: Investigator, golden: pd.DataFrame, progress=None) -> tuple[dict, pd.DataFrame]:
+def evaluate(
+    inv: Investigator, golden: pd.DataFrame, progress=None, judge: LLM | None = None
+) -> tuple[dict, pd.DataFrame]:
+    """Run every golden case through the graph; ``judge`` grades each report (LLM-as-judge)."""
     rows = []
     thr = inv.tk.ws.threshold
     for i, g in enumerate(golden.itertuples(index=False)):
@@ -79,6 +84,9 @@ def evaluate(inv: Investigator, golden: pd.DataFrame, progress=None) -> tuple[di
         res = inv.run(int(g.edge_id), reviewer=lambda p: {"decision": "approve", "analyst": "eval"})
         st = res["state"]
         f = st["final"]
+        verdict = judge_case(judge, st) if judge is not None else None
+        if verdict:
+            inv.tracer.score(res["case_id"], "judge_overall", verdict["overall"])
         rows.append(
             {
                 "edge_id": int(g.edge_id),
@@ -98,6 +106,10 @@ def evaluate(inv: Investigator, golden: pd.DataFrame, progress=None) -> tuple[di
                 "llm_latency_ms": f["llm_latency_ms"],
                 "case_ms": round((time.perf_counter() - t0) * 1_000, 1),
                 "errors": len(st.get("errors", [])),
+                "judge_grounded": verdict["grounded"] if verdict else None,
+                "judge_complete": verdict["complete"] if verdict else None,
+                "judge_actionable": verdict["actionable"] if verdict else None,
+                "judge_overall": verdict["overall"] if verdict else None,
             }
         )
         if progress:
@@ -131,7 +143,42 @@ def evaluate(inv: Investigator, golden: pd.DataFrame, progress=None) -> tuple[di
         "p95_case_ms": round(float(df["case_ms"].quantile(0.95)), 1),
         "cases_with_llm_errors": int((df["errors"] > 0).sum()),
     }
+    judged = df["judge_overall"].dropna()
+    if len(judged):
+        summary["judge"] = {
+            "model": judge.name,
+            "n_reports": len(judged),
+            **{
+                k: round(float(df[f"judge_{k}"].dropna().mean()), 2)
+                for k in ("grounded", "complete", "actionable", "overall")
+            },
+        }
     return summary, df
+
+
+def check_gate(
+    summary: dict,
+    min_agent_f1: float | None = None,
+    max_hallucination: float | None = None,
+    min_judge: float | None = None,
+    max_broke_ratio: float | None = None,
+) -> list[str]:
+    """Regression gate for CI: the list of failed conditions (empty = pass)."""
+    fails = []
+    f1 = summary["agent"]["f1"]
+    if min_agent_f1 is not None and f1 < min_agent_f1:
+        fails.append(f"agent F1 {f1:.3f} < {min_agent_f1}")
+    h = summary["hallucinated_citation_rate"]
+    if max_hallucination is not None and h > max_hallucination:
+        fails.append(f"hallucinated citation rate {h:.3f} > {max_hallucination}")
+    j = (summary.get("judge") or {}).get("overall")
+    if min_judge is not None and (j is None or j < min_judge):
+        fails.append(f"judge overall {j} < {min_judge}")
+    if max_broke_ratio is not None:
+        fixed, broke = summary["agent_fixed_model"], summary["agent_broke_model"]
+        if broke > max_broke_ratio * max(fixed, 1):
+            fails.append(f"agent broke {broke} correct decisions vs fixed {fixed}")
+    return fails
 
 
 def report_markdown(s: dict) -> str:
@@ -159,6 +206,13 @@ def report_markdown(s: dict) -> str:
         f"* Cost per case: {s['mean_llm_calls']} LLM calls, {s['mean_tokens']:.0f} tokens, "
         f"p50 {s['p50_case_ms']:.0f} ms, p95 {s['p95_case_ms']:.0f} ms.",
     ]
+    if s.get("judge"):
+        j = s["judge"]
+        lines.append(
+            f"* LLM judge (`{j['model']}`, {j['n_reports']} reports, 1-5): grounded "
+            f"{j['grounded']}, complete {j['complete']}, actionable {j['actionable']}, "
+            f"overall {j['overall']}."
+        )
     return "\n".join(lines) + "\n"
 
 

@@ -1,0 +1,2 @@
+# Streamlit Community Cloud installs this file; it installs the repo itself with the demo extras.
+.[agents,demo]

@@ -1,0 +1,14 @@
+# Scrapes the Sentinel processes running on the host (Docker Desktop: host.docker.internal).
+#   sentinel stream-score ... --metrics-port 9108
+#   sentinel mcp-serve ... --metrics-port 9109
+#   uvicorn sentinel.api.main:app --port 8000      (/metrics)
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: sentinel-stream
+    static_configs: [{ targets: ["host.docker.internal:9108"] }]
+  - job_name: sentinel-agents
+    static_configs: [{ targets: ["host.docker.internal:9109"] }]
+  - job_name: sentinel-api
+    metrics_path: /metrics/
+    static_configs: [{ targets: ["host.docker.internal:8000"] }]

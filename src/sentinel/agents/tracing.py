@@ -71,6 +71,13 @@ class Tracer:
         ):
             pass
 
+    def score(self, case_id: str, name: str, value: float, comment: str = "") -> None:
+        """Attach an evaluation score (e.g. the LLM judge) to the case's session."""
+        if self.enabled:
+            self.client.create_score(
+                name=name, value=float(value), session_id=case_id, comment=comment or None
+            )
+
     def callbacks(self) -> list:
         if not self.enabled:
             return []

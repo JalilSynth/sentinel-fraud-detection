@@ -35,6 +35,7 @@ from typing import Annotated, Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
+from sentinel import monitoring
 from sentinel.agents import prompts
 from sentinel.agents.cases import CaseStore
 from sentinel.agents.llm import LLM, LLMError
@@ -178,6 +179,7 @@ class Investigator:
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         res = self.llm.generate(messages, schema, role=role, context=context)
         usage = res.usage(role)
+        monitoring.record_llm(usage)
         self.tracer.generation(role, res.model, messages, res.parsed.model_dump(), usage)
         return res.parsed, usage
 
@@ -379,6 +381,13 @@ class Investigator:
             | {"final": final},
         )
         self.store.log(state["case_id"], by, "decided", {"action": action, "review": review})
+        monitoring.record_case(
+            state.get("band", ""),
+            action,
+            by,
+            final["wall_ms"] / 1_000,
+            state.get("citations") or {},
+        )
         return {"final": final}
 
     # ------------------------------------------------------------------ public API

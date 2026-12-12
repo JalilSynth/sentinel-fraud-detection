@@ -7,9 +7,28 @@ threshold that minimises money lost, not a textbook metric. This repository is t
 Sentinel-X (v1, kept on the [`v1-legacy`](https://github.com/JalilSynth/sentinel-fraud-detection/tree/v1-legacy)
 branch) and grows in phases toward a multi-agent fraud investigation system.
 
-**Phase 1: the tabular core** (card fraud, below) and **phase 2: graphs and real time**
-(money laundering on IBM AMLworld with a graph neural network, Neo4j, Redpanda and Redis; see
-[Phase 2](#phase-2-money-laundering-graphs-and-real-time-scoring)).
+It is built in four phases, all on free tools: **1. a tabular core** for card fraud (below),
+**2. graphs and real time** for money laundering on IBM AMLworld
+([Phase 2](#phase-2-money-laundering-graphs-and-real-time-scoring)), **3. LLM agents** that
+investigate the alerts the model is unsure about, with a human approving every block
+([Phase 3](#phase-3-agents-that-investigate-gray-zone-alerts)), and **4. a public demo and
+MLOps**: an analyst console, monitoring and a regression gate for the agents
+([Phase 4](#phase-4-public-demo-and-mlops)).
+
+![Sentinel analyst console: an agent-drafted SAR waiting for approval](docs/demo-case.png)
+
+```mermaid
+flowchart LR
+    T[Transfers<br/>Redpanda] --> S[Streaming features<br/>Redis]
+    S --> M[LightGBM + graph features<br/>PNA GNN challenger]
+    M -->|confident| D[Auto close / alert]
+    M -->|gray zone| A[LangGraph agents<br/>triage, investigator, writer]
+    A <-->|tools| X[sentinel-mcp<br/>Neo4j, motifs, similar cases]
+    A --> H[Analyst approves<br/>Streamlit console]
+    A -.traces.-> L[Langfuse]
+    M -.metrics.-> P[Prometheus + Grafana]
+    A -.metrics.-> P
+```
 
 **Headline results on real data** (held-out test periods, free Kaggle hardware;
 [details](#results)):
@@ -263,27 +282,6 @@ Reference point from the literature: PNA with reverse message passing and edge u
 reaches about 0.68 minority-class F1 on HI-Medium, against 0.28 for a plain MLP (Egressy et
 al., 2024). Our results on HI-Small are in [Results](#money-laundering-ibm-amlworld-hi-small).
 
-## Repository layout
-
-```
-src/sentinel/
-  data/          IEEE-CIS and BAF loaders, synthetic generator
-  graph/         AMLworld loader, graph features, LightGBM + PNA GNN, motifs, Neo4j, HTML graph
-  stream/        Redpanda bus, Redis feature store, real-time scorer
-  agents/        LangGraph investigation graph, tools, LLM providers, MCP server, evaluation
-  features/      entity keys, velocity (batch + streaming), FeatureBuilder
-  models/        LightGBM champion, baseline, reason codes
-  evaluation/    ranking metrics, cost model, fairness, drift (PSI)
-  api/           FastAPI service
-  split.py       out-of-time splits
-  train.py       training pipeline and model card
-  baf.py         fairness and drift study
-  cli.py         `sentinel` command
-notebooks/       Kaggle notebooks (champion, TabPFN, AML baselines, GNN, BAF fairness)
-docker-compose.yml  Neo4j, Redpanda, Redis for the real-time stack (+ Ollama profile)
-tests/           pytest suite, runs on synthetic data
-```
-
 ## Phase 3: agents that investigate gray-zone alerts
 
 The models score every transfer in milliseconds. Most alerts are clear, but some land in a
@@ -410,13 +408,107 @@ accuracy, precision, recall, F1, cases the agents fixed and broke, escalation ra
 accuracy, hallucinated citations, and LLM calls, tokens and latency per case. The table for
 real LLMs on AMLworld will be added after the first run with Ollama and Groq.
 
+## Phase 4: public demo and MLOps
+
+### Analyst console (Streamlit, free hosting)
+
+`streamlit_app.py` is the whole stack in one page: transfers stream through the real-time
+scorer, gray-zone alerts land in a case queue, the agents investigate on demand and you are
+the analyst who approves or rejects a block. The laundering neighbourhood is drawn from what
+the tools could see, and every decision lands in the audit trail.
+
+```bash
+pip install -e ".[agents,demo]"
+streamlit run streamlit_app.py
+```
+
+It needs no download and no key: on first start it builds a synthetic AMLworld-shaped world
+and trains the graph model on it (well under a minute). Agent models in the sidebar:
+
+| Option | Needs | What you see |
+| --- | --- | --- |
+| Rules baseline | nothing | a transparent rules policy (not an LLM) |
+| Replay | `demo/answers.jsonl` recorded with `--record` | real LLM answers, no key at view time |
+| Groq / Gemini live | `GROQ_API_KEY` / `GEMINI_API_KEY` in the app secrets | free-tier LLMs, live |
+
+**Deploy for free on Streamlit Community Cloud:** push the repo, open
+share.streamlit.io, choose this repository, branch `main` and file `streamlit_app.py`.
+`requirements.txt` installs the package with its `agents` and `demo` extras. Add keys under
+*Settings > Secrets* only if you want live LLMs (they are optional). Run it on real AMLworld
+with `SENTINEL_DEMO_DATA` and `SENTINEL_DEMO_ARTIFACTS`.
+
+![Live stream tab](docs/demo-stream.png)
+
+### Monitoring: Prometheus and Grafana
+
+```bash
+docker compose --profile monitoring up -d          # Prometheus :9090, Grafana :3000
+sentinel stream-score --artifacts artifacts/aml --metrics-port 9108
+sentinel mcp-serve --metrics-port 9109              # agent metrics
+```
+
+The FastAPI service also serves `/metrics`. The provisioned dashboard shows throughput, alert
+rate, scoring latency percentiles, agent cases by outcome, case time, LLM tokens by provider,
+hallucinated citations and how many cases reached a human. Screenshot from a run with the
+synthetic stream and the rules model:
+
+![Grafana dashboard](docs/grafana-dashboard.png)
+
+### Agents under test: LLM judge and a CI gate
+
+`sentinel agent-eval --judge <model>` has a second model grade every SAR draft against its
+case file (grounded, complete, actionable, 1 to 5); scores go into the report and to
+Langfuse as session scores. Gate options make the evaluation fail the build on a regression:
+
+```bash
+sentinel agent-eval --llm groq --judge gemini --n-cases 200 \
+    --min-agent-f1 0.6 --max-hallucination 0.02 --min-judge 3.5
+```
+
+CI runs the same gate offline on every pull request, with the rules model standing in for
+the LLM, so a change that breaks routing, citations or the report pipeline fails the build.
+
+### The 3-minute video
+
+The shot list is in [docs/demo-video-script.md](docs/demo-video-script.md).
+
+## Repository layout
+
+```
+src/sentinel/
+  data/          IEEE-CIS and BAF loaders, synthetic generator
+  graph/         AMLworld loader, graph features, LightGBM + PNA GNN, motifs, Neo4j, HTML graph
+  stream/        Redpanda bus, Redis feature store, real-time scorer
+  agents/        LangGraph investigation graph, tools, LLM providers, MCP server, evaluation, judge
+  monitoring.py  Prometheus metrics
+  demo.py        data for the public demo
+  features/      entity keys, velocity (batch + streaming), FeatureBuilder
+  models/        LightGBM champion, baseline, reason codes
+  evaluation/    ranking metrics, cost model, fairness, drift (PSI)
+  api/           FastAPI service
+  split.py       out-of-time splits
+  train.py       training pipeline and model card
+  baf.py         fairness and drift study
+  cli.py         `sentinel` command
+notebooks/       Kaggle notebooks (champion, TabPFN, AML baselines, GNN, BAF fairness)
+streamlit_app.py    public analyst console (Streamlit Community Cloud)
+monitoring/         Prometheus config and the provisioned Grafana dashboard
+docker-compose.yml  Neo4j, Redpanda, Redis (+ Ollama and Prometheus/Grafana profiles)
+tests/           pytest suite, runs on synthetic data
+```
+
 ## Roadmap
 
 1. **Tabular core** (done): leak-free features, champion model, cost threshold,
    explanations, fairness and drift.
 2. **Graph and streaming** (done): money-laundering graphs (IBM AMLworld) with a PNA
    GNN, Neo4j investigation graph, Redpanda and Redis for real-time scoring.
-3. **Agents** (this release): a LangGraph team (triage, investigator, report writer) on
+3. **Agents** (done): a LangGraph team (triage, investigator, report writer) on
    gray-zone alerts with human approval, local or free-tier LLMs, the `sentinel-mcp` server,
    Langfuse tracing and an agent-vs-model evaluation.
-4. **Demo and MLOps:** public dashboard, monitoring and evaluation of the agents.
+4. **Demo and MLOps** (this release): Streamlit analyst console with replay mode, Prometheus
+   and Grafana, LLM-as-judge and an agent regression gate in CI.
+
+Next: run the agent evaluation with Ollama and Groq on AMLworld, record replay answers for
+the public demo, and record the video. Optional extras from the research plan: a "data
+scientist" agent that proposes and tests features, and an LLM-driven fraud simulator.

@@ -140,6 +140,24 @@ class FakeLLM:
                 recommended_action=action,
                 confidence={"high": 0.8, "medium": 0.5}.get(risk, 0.3),
             )
+        elif schema.__name__ == "JudgeVerdict":
+            rep, cit = ctx.get("report", {}), ctx.get("citations", {})
+            issues = []
+            grounded = 5
+            if cit.get("hallucinated"):
+                grounded -= 2
+                issues.append(f"{cit['hallucinated']} cited transfer ids not in the case file")
+            if not rep.get("cited_edge_ids"):
+                grounded -= 2
+                issues.append("no transfer ids cited")
+            complete = 4 if len(rep.get("narrative", "")) > 80 else 2
+            if complete < 4:
+                issues.append("narrative is very short")
+            blocks = rep.get("recommended_action") == "block_and_file_sar"
+            actionable = 4 if (rep.get("typology") != "NONE") == blocks else 2
+            obj = schema(
+                grounded=max(grounded, 1), complete=complete, actionable=actionable, issues=issues
+            )
         else:  # pragma: no cover - only the schemas above are used
             raise ValueError(f"FakeLLM cannot produce {schema.__name__}")
         return self._result(obj, messages)

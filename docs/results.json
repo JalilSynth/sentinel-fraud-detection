@@ -1,0 +1,28 @@
+{
+  "source": "Free Kaggle notebooks in notebooks/, held-out test periods, December 2026 run (see README Results)",
+  "ieee_cis": {
+    "test_rows": 88581,
+    "fraud_rate": 0.0348,
+    "models": [
+      {"model": "Logistic baseline", "pr_auc": 0.160},
+      {"model": "LightGBM champion", "pr_auc": 0.560, "roc_auc": 0.907, "recall_at_1pct_fpr": 0.485, "recall_at_5pct_fpr": 0.664}
+    ],
+    "cost_threshold": {"fraud_caught": 0.777, "fraud_dollars_caught": 0.814, "fraud_cost_cut": 0.677}
+  },
+  "amlworld_hi_small": {
+    "transfers": 5080000,
+    "models": [
+      {"model": "LightGBM, transfer features only", "pr_auc": 0.18, "f1": 0.27, "precision": 0.30},
+      {"model": "LightGBM + 34 graph features", "pr_auc": 0.701, "f1": 0.709, "precision": 0.92, "recall_at_1pct_fpr": 0.814},
+      {"model": "PNA GNN", "pr_auc": 0.726, "f1": 0.697, "recall_at_1pct_fpr": 0.879}
+    ]
+  },
+  "baf": {
+    "models": [
+      {"variant": "Base", "pr_auc": 0.193, "recall_at_5pct_fpr": 0.550, "predictive_equality_age": 0.33},
+      {"variant": "Base, age column dropped", "pr_auc": 0.189, "recall_at_5pct_fpr": 0.549, "predictive_equality_age": 0.43},
+      {"variant": "Variant II", "pr_auc": 0.214, "predictive_equality_age": 0.15}
+    ],
+    "max_psi": {"velocity_4w": 3.74, "velocity_24h": 1.89}
+  }
+}

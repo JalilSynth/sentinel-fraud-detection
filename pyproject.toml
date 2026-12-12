@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sentinel-fraud"
-version = "2.0.0a3"
+version = "2.0.0b1"
 description = "Sentinel 2.0: leak-free, cost-aware fraud and money-laundering detection (tabular, graph, streaming) with LLM agents that investigate gray-zone alerts."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -21,6 +21,7 @@ dependencies = [
     "uvicorn>=0.30",
     "pydantic>=2.7",
     "networkx>=3.2",
+    "prometheus-client>=0.20",
 ]
 
 [project.optional-dependencies]
@@ -36,6 +37,7 @@ agents = [
     "mcp>=2.3,<3",
 ]
 tracing = ["langfuse>=5.0"]
+demo = ["streamlit>=1.50"]
 dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6,<0.18", "fakeredis>=2.23", "redis>=5.0"]
 
 [project.scripts]

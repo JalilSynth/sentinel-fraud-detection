@@ -18,7 +18,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install
-        run: pip install -e ".[dev,agents]"
+        run: pip install -e ".[dev,agents,demo]"
       - name: Lint
         run: ruff check src tests && ruff format --check src tests
       - name: Test (GNN tests skip without torch; agents use an offline fake LLM)
@@ -32,7 +32,8 @@ jobs:
           sentinel aml-explain --data data/aml-synthetic/SYNTH_Trans.csv --out artifacts/aml-synthetic/ring.html
           sentinel stream-demo --limit 3000
           sentinel agent-investigate --decision defer
-          sentinel agent-eval --n-cases 40 --out artifacts/agent-eval
+          sentinel agent-eval --n-cases 40 --out artifacts/agent-eval --judge fake \
+            --min-agent-f1 0.4 --max-hallucination 0 --min-judge 3
 
   gnn:
     runs-on: ubuntu-latest

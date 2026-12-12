@@ -23,7 +23,7 @@ agentes LLM que investigan casos. Todo lo visible para el público va en inglés
 | --- | --- | --- |
 | 1. Núcleo tabular | Features de velocidad sin fuga, split temporal, LightGBM vs baseline, umbral por costo, SHAP, fairness/drift con BAF, API FastAPI, tests y CI | Mergeado (PR #5, 11 dic 2026) |
 | 2. Grafos y streaming | AMLworld, features de grafo sin fuga, LightGBM con/sin grafo, GNN PNA (PyG), minero de motivos + HTML, Neo4j, Redpanda + Redis, docker-compose | Mergeado (PR #6, 11 dic 2026); números reales en el README |
-| 3. Agentes | LangGraph investigador, servidor MCP, LLM local/gratuito | Pendiente |
+| 3. Agentes | LangGraph (triage, investigador, redactor) en zona gris, aprobación humana con interrupt, servidor sentinel-mcp, LLM local/gratuito con respaldo, Langfuse, evaluación agente vs modelo | Mergeado (PR #8, 12 dic 2026); falta corrida con LLM real |
 | 4. Demo y MLOps | Dashboard público, monitoreo, evaluación de agentes | Pendiente |
 
 ## Bugs de la v1 corregidos en la fase 1
@@ -31,9 +31,7 @@ agentes LLM que investigan casos. Todo lo visible para el público va en inglés
 - La app ponía en cero 25 de las 28 variables, así que las predicciones no reflejaban el modelo.
 - Split aleatorio (sobreestima el rendimiento en fraude), SMOTE, umbral fijo de 0.5, sin tests.
 
-## Fase 3: qué se hizo y decisiones (en PR, dic 2026)
-Estado: rama `claude/project-thread-7bv1b6`, PR abierto. (La tabla de fases de arriba se
-actualiza al mergear, para no chocar con el PR #7.)
+## Fase 3: qué se hizo y decisiones (PR #8, 12 dic 2026)
 - Paquete `src/sentinel/agents/`: grafo LangGraph (`graph.py`) con `gate` (código, no LLM) ->
   `triage` -> `collect` -> bucle `investigator` <-> `run_tool` (tope de pasos) -> `summarize`
   -> `write_report` -> `human_review` (`interrupt()`) -> `finalize`. Solo los casos en la zona
@@ -138,6 +136,5 @@ sentinel mcp-serve --llm ollama                 # servidor MCP por stdio
 - Volver a correr el notebook 02 (TabPFN) con el secreto `TABPFN_TOKEN` en Kaggle y pegar la
   tabla LightGBM vs TabPFN en el README.
 - Regenerar `docs/laundering-ring-synthetic.png` con un anillo real de AMLworld.
-- Fase 3 (agentes): usar `GraphQueries` y `explain_account` como herramientas del investigador.
 - Elegir licencia (MIT es lo usual en portafolio).
 - Al terminar el proyecto: agregarlo a la página web personal de Amo.

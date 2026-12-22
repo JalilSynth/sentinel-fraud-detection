@@ -9,8 +9,10 @@ Reconstruir Sentinel-X (detector de fraude de 2025/2026) como un proyecto de por
 agentes LLM que investigan casos. Todo lo visible para el público va en inglés.
 
 ## Decisiones vigentes
-- Se reescribe este mismo repo. La v1 queda en la rama `v1-legacy` (commit `a1f6f4d`).
-  Falta crear el tag `v1.0` desde GitHub (ver "Pendientes").
+- Se reescribe este mismo repo. La rama `v1-legacy` se borró el 22 dic 2026 a pedido de Amo; el commit
+  `a1f6f4d` de la v1 sigue en el historial de `main`.
+- Demo pública: https://sentinel-aml-agents.streamlit.app/ (Streamlit Cloud, Python 3.13, rama `main`).
+  Los hilos de OpenMP van limitados a 2; sin ese tope el entrenamiento no terminaba.
 - Presupuesto $0: solo herramientas gratuitas o locales (Kaggle GPU, Ollama en local, Groq free
   tier para la demo, Streamlit Community Cloud). Nada que pida tarjeta.
 - Trabajo por ramas y PR. Nunca se agrega a Claude como colaborador ni co-autor en commits.
@@ -154,8 +156,6 @@ sentinel mcp-serve --llm ollama                 # servidor MCP por stdio
 - Los datos y artefactos nunca se suben al repo (`data/`, `artifacts/` en `.gitignore`).
 
 ## Pendientes
-- Crear el tag `v1.0` sobre `a1f6f4d` (GitHub > Releases > Draft a new release) y, si se
-  quiere, borrar la rama `v1-legacy` después.
 - Volver a correr el notebook 02 (TabPFN) con el secreto `TABPFN_TOKEN` en Kaggle y pegar la
   tabla LightGBM vs TabPFN en el README.
 - Regenerar `docs/laundering-ring-synthetic.png` con un anillo real de AMLworld.

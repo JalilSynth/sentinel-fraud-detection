@@ -7,8 +7,7 @@ rules baseline, not an LLM. If the app is asleep, wake it up and give it a minut
 
 Sentinel scores card transactions for fraud, explains every decision and picks the alert
 threshold that minimises money lost, not a textbook metric. This repository is the rebuild of
-Sentinel-X (v1, kept on the [`v1-legacy`](https://github.com/JalilSynth/sentinel-fraud-detection/tree/v1-legacy)
-branch) and grows in phases toward a multi-agent fraud investigation system.
+Sentinel-X (v1) and grows in phases toward a multi-agent fraud investigation system.
 
 It is built in four phases, all on free tools: **1. a tabular core** for card fraud (below),
 **2. graphs and real time** for money laundering on IBM AMLworld

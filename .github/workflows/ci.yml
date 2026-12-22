@@ -45,7 +45,7 @@ jobs:
           cache: pip
       - name: Install (CPU-only torch)
         run: |
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install "torch<2.16" --index-url https://download.pytorch.org/whl/cpu
           pip install -e ".[dev,gnn]"
       - name: GNN tests
         run: pytest tests/test_gnn.py

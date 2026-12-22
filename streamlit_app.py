@@ -16,8 +16,12 @@ import json
 import os
 import time
 
-import pandas as pd
-import streamlit as st
+# Free hosts report many cores but only grant a share of them. Without a cap, LightGBM starts one
+# thread per reported core and training slows to a crawl. Set before anything loads OpenMP.
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+
+import pandas as pd  # noqa: E402
+import streamlit as st  # noqa: E402
 
 st.set_page_config(
     page_title="Sentinel: AML investigation console", page_icon=":mag:", layout="wide"

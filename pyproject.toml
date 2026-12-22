@@ -27,7 +27,7 @@ dependencies = [
 [project.optional-dependencies]
 explain = ["shap>=0.46", "matplotlib>=3.8"]
 tracking = ["mlflow>=2.16"]
-gnn = ["torch>=2.3", "torch_geometric>=2.5"]
+gnn = ["torch>=2.3,<2.16", "torch_geometric>=2.5"]  # torch_geometric 2.8 needs torch.jit.script, gone in 2.16
 neo4j = ["neo4j>=5.20"]
 stream = ["confluent-kafka>=2.4", "redis>=5.0"]
 agents = [

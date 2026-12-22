@@ -2,6 +2,9 @@
 
 [![CI](https://github.com/JalilSynth/sentinel-fraud-detection/actions/workflows/ci.yml/badge.svg)](https://github.com/JalilSynth/sentinel-fraud-detection/actions/workflows/ci.yml)
 
+**[Try the live demo](https://sentinel-aml-agents.streamlit.app/)** on synthetic transfers: no login and no key. The default agent is a
+rules baseline, not an LLM. If the app is asleep, wake it up and give it a minute.
+
 Sentinel scores card transactions for fraud, explains every decision and picks the alert
 threshold that minimises money lost, not a textbook metric. This repository is the rebuild of
 Sentinel-X (v1, kept on the [`v1-legacy`](https://github.com/JalilSynth/sentinel-fraud-detection/tree/v1-legacy)
@@ -431,7 +434,9 @@ and trains the graph model on it (well under a minute). Agent models in the side
 | Replay | `demo/answers.jsonl` recorded with `--record` | real LLM answers, no key at view time |
 | Groq / Gemini live | `GROQ_API_KEY` / `GEMINI_API_KEY` in the app secrets | free-tier LLMs, live |
 
-**Deploy for free on Streamlit Community Cloud:** push the repo, open
+The public instance runs at [sentinel-aml-agents.streamlit.app](https://sentinel-aml-agents.streamlit.app/).
+
+**Deploy your own for free on Streamlit Community Cloud:** fork the repo, open
 share.streamlit.io, choose this repository, branch `main` and file `streamlit_app.py`.
 `requirements.txt` installs the package with its `agents` and `demo` extras. Add keys under
 *Settings > Secrets* only if you want live LLMs (they are optional). Run it on real AMLworld

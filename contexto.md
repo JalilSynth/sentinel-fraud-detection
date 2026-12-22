@@ -9,7 +9,7 @@ Reconstruir Sentinel-X (detector de fraude de 2025/2026) como un proyecto de por
 agentes LLM que investigan casos. Todo lo visible para el público va en inglés.
 
 ## Decisiones vigentes
-- Se reescribe este mismo repo. La rama `v1-legacy` se borró el 22 dic 2026 a pedido de Amo; el commit
+- Se reescribe este mismo repo. La rama `v1-legacy` ya no se usa (Amo pidió borrarla el 22 dic 2026; el borrado se hace en GitHub); el commit
   `a1f6f4d` de la v1 sigue en el historial de `main`.
 - Demo pública: https://sentinel-aml-agents.streamlit.app/ (Streamlit Cloud, Python 3.13, rama `main`).
   Los hilos de OpenMP van limitados a 2; sin ese tope el entrenamiento no terminaba.
